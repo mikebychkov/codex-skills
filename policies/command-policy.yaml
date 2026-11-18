@@ -92,3 +92,10 @@ static_analysis:
   requirements:
     - "No network, project scripts, Maven plugins, Docker, automatic fixes or source/Git writes."
     - "Verify integrity before and after; stop on any unexpected tracked modification."
+
+report_builder:
+  command: "python3 <review-system>/validators/report_builder.py --input <external-decisions.jsonl> --static-results <external-static-analysis-results.json>"
+  requirements:
+    - "JSON/JSONL input is data only; never execute per-review generated assembly code."
+    - "Artifacts and timing traces only in initialized external REVIEW_STATE_DIR."
+    - "Preserve registry validation, audit events, identity binding and integrity snapshots."

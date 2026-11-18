@@ -61,7 +61,10 @@ UNVERIFIED), passed, failed, not applicable and unverified rules. State the
 validator result: `VALID_COMPLETE`, `VALID_INCOMPLETE`, `INVALID`, or explicitly
 `NOT_RUN` when validation was unavailable. INVALID/NOT_RUN are never complete.
 
-List **every** registered rule, not only rules producing findings:
+The separate complete coverage artifact lists **every** registered rule.
+The main final report shows totals and all FAIL/UNVERIFIED entries, with a link
+to full PASS/NOT_APPLICABLE evidence in compact JSON. Avoid repeating source
+paths or entire evidence sets. The complete coverage table uses:
 
 | Rule ID | Status | Evidence / Reason |
 |---|---|---|

@@ -26,6 +26,16 @@ def summary(evaluations):
 
 
 def validate_report(report, manifest):
+    from validators.performance import span, trace_context
+    with trace_context(), span('coverage_validation', rules=len(rule_ids(manifest))):
+        try:
+            from validators.evidence import expand
+            return _validate_report(expand(report), manifest)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            return {'classification': 'INVALID', 'errors': [str(exc)]}
+
+
+def _validate_report(report, manifest):
     errors = schema_validate(report, load_json(SCHEMA))
     if errors:
         return {'classification': 'INVALID', 'errors': errors}
@@ -79,19 +89,24 @@ def main():
         result = validate_report(report, manifest)
         if args.write_artifacts:
             from validators.common import external_state, write_artifact
-            from validators.audit import append_event
+            from validators.audit import append_event, audit_batch
             repo, state = external_state()
             identity = load_json(state / 'coverage-identity.json')
             review_id = identity['review_id']
-            schema_ok = not schema_validate(report, load_json(SCHEMA))
+            from validators.evidence import expand
+            try:
+                schema_ok = not schema_validate(expand(report), load_json(SCHEMA))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                schema_ok = False
             bound = schema_ok and report['review_id'] == review_id and Path(report['target']['repository']).resolve() == repo
             if schema_ok and not bound:
                 result = {'classification': 'INVALID', 'errors': result['errors'] +
                           ['Report review ID/repository does not match guarded review identity']}
             if bound:
-                for entry in report['evaluations']:
-                    append_event(review_id, 'reviewer_evaluation', 'reviewer_declared',
-                                 [entry['rule_id']], {'evaluation': entry})
+                with audit_batch():
+                    for entry in report['evaluations']:
+                        append_event(review_id, 'reviewer_evaluation', 'reviewer_declared',
+                                     [entry['rule_id']], {'evaluation': entry})
             # Preserve invalid outcomes too; never mislabel malformed input as evaluation evidence.
             write_artifact('rule-coverage.json', report)
             write_artifact('rule-coverage-validation.json', result)

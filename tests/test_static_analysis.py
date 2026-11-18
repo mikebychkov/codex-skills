@@ -32,7 +32,7 @@ def xml_executor(errors=None, omit=None, status=None):
                 ET.SubElement(node, 'error', line=str(line), column=str(column),
                               severity='error', message='fixture', source=source)
         count = sum(len(node) for node in root)
-        return subprocess.CompletedProcess(argv, count if status is None else status,
+        return subprocess.CompletedProcess(argv, min(count, 255) if status is None else status,
                                            ET.tostring(root), b'')
     return execute
 
@@ -289,7 +289,7 @@ class AdapterTests(unittest.TestCase):
     def test_high_violation_count_exit_mapping(self):
         self.changed()
         errors = {'A.java': [(sa.RULES[0], 1, i + 1) for i in range(256)]}
-        result = self.analyze(executor=xml_executor(errors, status=0 if os.name == 'posix' else 256))
+        result = self.analyze(executor=xml_executor(errors, status=255))
         self.assertEqual(self.states(result)[sa.RULES[0]], 'FAIL')
         self.assertEqual(len(result['findings']), 256)
 
@@ -382,3 +382,126 @@ class RealCheckstyleTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads((state2 / 'static-analysis-results.json').read_text())
         self.assertEqual(report['analysis_status'], 'COMPLETE')
+
+class ClassificationTests(unittest.TestCase):
+    """Synthetic transport/error tests; these do not prove Java-check behavior."""
+    setUp = AdapterTests.setUp
+    git = AdapterTests.git
+    write = AdapterTests.write
+    commit = AdapterTests.commit
+    changed = AdapterTests.changed
+    states = AdapterTests.states
+    analyze = AdapterTests.analyze
+
+    def test_configuration_failure_metadata(self):
+        self.changed()
+        result = self.analyze(executor=lambda *a, **k: subprocess.CompletedProcess([], 254, b'', b'private config detail'))
+        self.assertEqual(result['execution']['classification'], 'CONFIGURATION_FAILURE')
+        self.assertEqual(result['execution']['java_exit_code'], 254)
+        self.assertEqual(result['execution']['stderr_bytes'], 21)
+        self.assertNotIn('private config detail', json.dumps(result))
+
+    def test_malformed_xml_metadata(self):
+        self.changed()
+        result = self.analyze(executor=lambda *a, **k: subprocess.CompletedProcess([], 0, b'<checkstyle>', b''))
+        self.assertEqual(result['execution']['classification'], 'MALFORMED_XML')
+        self.assertEqual(set(self.states(result).values()), {'UNVERIFIED'})
+
+    def test_partial_failure_preserves_confirmed_other_file(self):
+        self.changed(); self.write('B.java','broken'); self.commit()
+        r=self.analyze({'A.java':[(sa.RULES[0],1,1)],'B.java':[('parser.failure',1,1)]})
+        self.assertEqual(r['execution']['classification'],'PARTIAL_PARSER_FAILURE')
+        self.assertEqual(r['execution']['successful_files'],1)
+        self.assertEqual(r['execution']['files_with_limitations'],1)
+        self.assertEqual(len(r['findings']),1)
+        self.assertEqual(set(self.states(r).values()),{'UNVERIFIED'})
+
+    def test_gap_does_not_suppress_unrelated_reference(self):
+        self.write('A.java','@a.b.C\nclass A {java.util.List x;}\n');self.commit()
+        r=self.analyze({'A.java':[(sa.LIMIT_SOURCE,1,2),(sa.RULES[1],2,10)]})
+        self.assertEqual(self.states(r)[sa.RULES[1]],'UNVERIFIED')
+        self.assertEqual(len(r['findings']),1)
+
+    def test_unchanged_gap_does_not_make_whole_file_unverified(self):
+        self.write('A.java','@a.b.C\nclass A {\nint x;\n}\n');self.commit();self.base=self.git('rev-parse','HEAD').strip()
+        self.write('A.java','@a.b.C\nclass A {\nint y;\n}\n');self.commit()
+        r=self.analyze({'A.java':[(sa.LIMIT_SOURCE,1,2)]})
+        self.assertEqual(self.states(r)[sa.RULES[1]],'PASS')
+
+
+    def test_inconsistent_exit_retains_unconfirmed_diagnostics(self):
+        self.changed()
+        r=self.analyze(executor=xml_executor({'A.java':[(sa.RULES[0],1,1)]},status=5))
+        self.assertEqual(r['execution']['classification'],'INCONSISTENT_EXECUTION')
+        self.assertEqual(r['execution']['normalized_diagnostics'],1)
+        self.assertEqual(r['diagnostics'][0]['analysis_status'],'REQUIRES_VERIFICATION')
+        self.assertFalse(r['findings'])
+
+    def test_warning_diagnostic_does_not_increment_exit_counter(self):
+        self.changed()
+        def execute(argv, **kw):
+            output=xml_executor({'A.java':[(sa.RULES[0],1,1)]})(argv,**kw)
+            output.stdout=output.stdout.replace(b'severity="error"',b'severity="warning"')
+            output.returncode=0
+            return output
+        r=self.analyze(executor=execute)
+        self.assertEqual(self.states(r)[sa.RULES[0]],'FAIL')
+        self.assertEqual(r['execution']['java_exit_code'],0)
+
+
+@unittest.skipUnless(sa.JAR.is_file(), 'Bundled JAR missing: real integration NOT RUN')
+class RealOptimizationTests(unittest.TestCase):
+    setUp = AdapterTests.setUp
+    git = AdapterTests.git
+    write = AdapterTests.write
+    commit = AdapterTests.commit
+    states = AdapterTests.states
+    actual = RealCheckstyleTests.actual
+    def test_simple_annotations_and_generics_are_not_gaps(self):
+        r=self.actual('@Deprecated class A<T> { java.util.List x; }\n')
+        self.assertEqual(self.states(r)[sa.RULES[1]],'FAIL',r)
+        self.assertEqual(r['execution']['files_with_limitations'],0)
+        self.assertEqual(r['execution']['raw_xml_diagnostics'],1)
+
+    def test_real_more_than_255_diagnostics(self):
+        text='\n'.join('import static a.B.member'+str(i)+';' for i in range(260))+'\nclass A {}\n'
+        r=self.actual(text)
+        self.assertEqual(r['execution']['java_exit_code'],255,r)
+        self.assertEqual(r['execution']['raw_xml_diagnostics'],260)
+        self.assertEqual(len(r['findings']),260)
+        self.assertEqual(self.states(r)[sa.RULES[0]],'FAIL')
+
+    def test_conflicting_import_with_simple_annotation(self):
+        r=self.actual('import java.sql.Date;\n@Deprecated class A { java.util.Date a; Date b; }\n')
+        self.assertEqual(self.states(r)[sa.RULES[1]],'PASS',r)
+
+    def test_shadowing_generic_reference_is_not_confirmed(self):
+        r=self.actual('class A<List> { java.util.List x; }\n')
+        self.assertEqual(self.states(r)[sa.RULES[1]],'UNVERIFIED',r)
+        self.assertFalse(r['findings'])
+
+    def test_nested_simple_annotations_are_not_package_qualified(self):
+        r=self.actual('@Outer.Inner class A<T> { java.util.List x; }\n')
+        self.assertEqual(self.states(r)[sa.RULES[1]],'FAIL',r)
+        self.assertEqual(r['execution']['files_with_limitations'],0)
+
+    def test_real_configuration_failure(self):
+        config=self.root/'invalid.xml'
+        config.write_text('<module name="Checker"><module name="MissingCheck"/></module>')
+        with patch.object(sa,'CONFIG',config):
+            r=self.actual('class A {}\n')
+        self.assertEqual(r['execution']['java_exit_code'],254,r)
+        self.assertEqual(r['execution']['classification'],'CONFIGURATION_FAILURE',r)
+        self.assertFalse(r['findings'])
+
+    def test_real_partial_parser_failure(self):
+        self.write('A.java','import static a.B.c;\nclass A {}\n')
+        self.write('Broken.java','class Broken { syntax !!!! }\n');self.commit()
+        with tempfile.TemporaryDirectory(dir=self.root) as work:
+            r=sa.analyze(self.repo,'HEAD',self.base,work)
+        self.assertEqual(set(self.states(r).values()),{'UNVERIFIED'},r)
+        # Only a fully accounted XML batch can establish independent good files.
+        if r['execution']['classification']=='PARTIAL_PARSER_FAILURE':
+            self.assertEqual(len(r['findings']),1,r)
+        else:
+            self.assertFalse(r['findings'])

@@ -6,10 +6,11 @@
   <module name="TreeWalker">
     <module name="AvoidStaticImport"/>
     <module name="UnnecessaryFullyQualifiedType"/>
-    <!-- Conservative signals for known gaps in the pinned check. No Java regex parser. -->
+    <!-- Only actual qualified references outside the pinned check's type contexts.
+         Simple annotations, generic parameters and expression chains are not gaps. -->
     <module name="MatchXpath">
-      <property name="query" value="//ANNOTATION | //IMPORT[.//STAR] | //DOT[./LITERAL_CLASS] | //TYPE_PARAMETER | (//DOT[*[1][self::IDENT and matches(@text, '^[A-Z]')]] | //DOT[./DOT/IDENT[matches(@text, '^[A-Z]')]] | //DOT[./DOT and not(parent::DOT or ancestor::TYPE or parent::LITERAL_NEW or parent::EXTENDS_CLAUSE or parent::IMPLEMENTS_CLAUSE or parent::LITERAL_THROWS or parent::TYPE_ARGUMENT)])[not(ancestor::IMPORT or ancestor::STATIC_IMPORT or ancestor::PACKAGE_DEF)]"/>
-      <message key="matchxpath.match" value="FQCN coverage requires targeted verification (annotation, class literal, nested type or wildcard import)."/>
+      <property name="query" value="//ANNOTATION/DOT[.//IDENT[matches(@text, '^[a-z]')]] | //DOT[./LITERAL_CLASS and ./DOT[.//IDENT[matches(@text, '^[a-z]')]]] | (//TYPE/DOT | //TYPE_ARGUMENT/DOT)[./DOT/IDENT[matches(@text, '^[A-Z]')]][.//IDENT[matches(@text, '^[a-z]')]] | //TYPE//DOT[./IDENT/@text = //TYPE_PARAMETER/IDENT/@text] | (//TYPE/DOT | //LITERAL_NEW/DOT)[.//IDENT[matches(@text, '^[a-z]')]][//IMPORT[.//STAR]]"/>
+      <message key="matchxpath.match" value="Qualified reference outside verified FQCN domain; targeted verification required."/>
     </module>
   </module>
 </module>

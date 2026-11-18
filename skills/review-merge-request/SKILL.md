@@ -28,7 +28,9 @@ The caller or harness is responsible for identifying the requested target.
 ## Review procedure
 
 1. Determine the exact requested change set.
-2. Inspect the diff before examining surrounding code.
+2. Prepare the requested diff once; inspect it before surrounding code. Read relevant
+   files with line numbers on first inspection and reuse those excerpts. Revisit
+   only targeted ranges needed to establish a defect, never solely for PASS entries.
 3. Inspect surrounding code only when needed to understand the changed behavior.
 4. Identify the affected technologies and load only applicable references and
    rules.
@@ -181,8 +183,11 @@ exceptions and false-positive guards. The registry is not a substitute for readi
 rules. Load applicable rule files and record the supplied manifest and hashes.
 Classify every registered rule, including rules outside the changed technologies.
 
-Write exactly one reviewer-declared evaluation per rule using
-`assets/rule-coverage.schema.json`:
+Record decisions incrementally as JSONL data using the permanent
+`validators/report_builder.py` contract in `validators/README.md`. Do not generate
+Python assembly scripts during reviews. Finalization produces one evaluation per
+rule; compact v2 references are expanded internally into the existing
+`assets/rule-coverage.schema.json` semantics:
 
 - `PASS`: applicable and evaluated with sufficient evidence; record inspected
   files/ranges, what was checked in `reason`, and supporting `evidence`.
@@ -221,8 +226,9 @@ reviewer reads and judge execution were not observed. Updating judge instruction
 does not execute the judge. Only an executing harness may log observed reads or
 judge results, with actual execution references; never fabricate these events.
 
-The final review includes the complete readable Rule Coverage Report and links
-separate JSON artifacts where supported. If artifact creation is unavailable,
+The main final report includes coverage totals and every FAIL/UNVERIFIED rule.
+Link the complete coverage artifact (all IDs/statuses); keep full PASS and
+NOT_APPLICABLE evidence in compact structured JSON rather than repeating paths. If artifact creation is unavailable,
 include coverage in the response and explicitly report the artifact/validator
 limitation; do not claim successful machine validation.
 
@@ -287,12 +293,40 @@ For non-branch scopes (staged/uncommitted/commit-only), this adapter is not yet
 supported: do not substitute a branch comparison; mark the affected rules
 UNVERIFIED and use targeted review of the requested scope.
 
-Optional `--coverage-draft <external-draft.json>` merges the two evaluations and
-findings into a new `rule-coverage-static-draft.json` using the existing contract;
-all unrelated declarations remain. The draft target must use the analyzer's
-resolved `target.change` (`merge-base..source-commit`) and repository, and the
-same review ID. Or copy these entries into the final coverage report during its
-normal assembly. Validate/render the final report using the existing validator;
-no second coverage schema or renderer is introduced. Exit 0 means analysis
-completed (possibly with findings); 3 means incomplete; 2 means invocation or
-artifact/integrity failure. Measure cost using `elapsed_seconds`, not estimates.
+Finalize with the maintained builder, which consumes deterministic results directly:
+
+```sh
+python3 validators/report_builder.py --input "$REVIEW_STATE_DIR/review-decisions.jsonl" --static-results "$REVIEW_STATE_DIR/static-analysis-results.json"
+```
+
+Do not copy or recreate analyzer findings/evaluations in model output. Do not
+supply separate model decisions for JAVA-STYLE-001/002 when using this artifact.
+Retain unresolved contexts as UNVERIFIED; confirmed findings from independently
+successful files remain actionable. The legacy `--coverage-draft` bridge remains
+available for v1 consumers, but it is not the normal report-building workflow.
+
+## Incremental decisions and context budget
+
+Classify changed files and rule applicability once at the start. During the same
+source inspection, append evidence, candidate findings and evaluations as JSONL
+**data**, with reusable evidence IDs. A later explicit evaluation can revise an
+earlier provisional decision. `report_builder.py --input ... --partial` lists
+pending rules; it never invents PASS/NOT_APPLICABLE/UNVERIFIED declarations.
+Finalization rejects missing IDs, stale rule manifests and missing references.
+
+Reuse evidence IDs for the same inspected ranges across findings/rules. Explain
+what was checked once in evidence; keep rule-specific reasons short. Do not copy
+hundreds of file paths into multiple evaluations or into the final response.
+Record validation command outcomes as data from actual tool calls, not inferred
+commands. No second full-diff pass is allowed for coverage consolidation.
+
+Run registry `--write-artifacts --supply` together once; the builder rechecks the
+live manifest at finalization. Consume the analyzer's compact status/count summary
+and artifact, not raw XML. Read additional diagnostic/evidence ranges only when
+applicability needs clarification. All semantic rules and normal finding criteria
+remain applicable. A fresh review-specific context is preferred when the host
+supports it; never assume a cached excerpt belongs to another commit/diff.
+
+`review-performance.jsonl` records measured Python spans; the builder publishes
+`review-performance.json` with nested-span accounting and model time explicitly
+NOT_MEASURED. It does not establish a 3–4 minute end-to-end host latency guarantee.

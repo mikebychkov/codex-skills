@@ -20,6 +20,12 @@ def digest(data):
 
 
 def registry(rules_dir=DEFAULT_RULES):
+    from validators.performance import span
+    with span('rule_registry'):
+        return _registry(rules_dir)
+
+
+def _registry(rules_dir):
     directory = Path(rules_dir).resolve(strict=True)
     if not directory.is_dir():
         raise ValueError(f"Not a rules directory: {directory}")

@@ -45,6 +45,16 @@ def paths(require_state=True):
 def sha(b):return hashlib.sha256(b).hexdigest()
 
 def state_snapshot(repo):
+    # Initialization has no baseline yet; init is timed by run() after it exists.
+    if os.environ.get('REVIEW_STATE_DIR') and (Path(os.environ['REVIEW_STATE_DIR']) / 'baseline.json').is_file():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from validators.performance import span
+        with span('integrity_snapshot'):
+            return _state_snapshot(repo)
+    return _state_snapshot(repo)
+
+
+def _state_snapshot(repo):
     # Includes staged/unstaged content and tracking/index shape; does not print secrets.
     result={
        'status':sha(git(repo,'status','--porcelain=v1','-z','--untracked-files=no')),
@@ -129,7 +139,11 @@ def verify_working_tree():
     return 0
 
 def run(action):
-    try:return {'init-review':init_review,'before-validation':before_validation,'after-validation':after_validation,'verify-working-tree':verify_working_tree}[action]()
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from validators.performance import span, trace_context
+        with trace_context(), span('integrity_hook', action=action):
+            return {'init-review':init_review,'before-validation':before_validation,'after-validation':after_validation,'verify-working-tree':verify_working_tree}[action]()
     except HookError as e:
         print(str(e),file=sys.stderr);return e.code
     except (OSError,ValueError,KeyError) as e:

@@ -39,7 +39,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 The verifier checks readability, the recorded hash, ZIP integrity, the executable
 manifest, required check/dependency classes and the actual `java -jar --version`
 response. Running the real suite also verifies that the bundled configuration,
-including XPath coverage guards, executes. A checksum/version match alone is
+including targeted XPath coverage guards, executes. A checksum/version match alone is
 not a behavior test. If syntax/configuration/runtime support fails, no PASS is
 issued. The known Checkstyle configuration DTD is resolved by Checkstyle from
 its bundled resources; no target-provided configuration or external DTD is used.
@@ -78,7 +78,11 @@ UNVERIFIED for these rules rather than silently reviewing the wrong scope.
 `static-analysis-results.json` records resolved scope, repository, version/hash,
 file ranges, diagnostics with line/column/status, existing-format findings and
 evaluations, limitations and elapsed wall time (including Git/export/verification).
-Raw stderr, source snippets and arbitrary analyzer messages are not emitted.
+Execution metadata retains the Java exit code, stdout byte count/hash, raw XML
+diagnostic count, normalized/attributed counts, submitted/successful/limited file
+counts and sanitized stderr. The stderr summary preserves Checkstyle error-count
+lines, exact byte length/hash and the count of withheld arbitrary lines. Raw
+source-bearing stderr and XML are not copied into reports or model context.
 Known checks receive safe normalized messages, so credentials in source/output
 are not copied into reports. Stable finding IDs use the rule and location hash.
 Audit uses the existing external JSONL logger with real `static_analysis_started`
@@ -87,14 +91,15 @@ The adapter checks the existing integrity snapshot before/after even on failure,
 independently of Maven settings. A changed tracked/Git state stops artifact
 publication; nothing is automatically restored.
 
-Use `findings` and `evaluations` directly in the normal coverage assembly. Or
+Use the permanent `validators/report_builder.py --static-results` workflow;
+do not manually recreate findings or generate assembly scripts. Or
 pass `--coverage-draft /external/draft.json` to create a separate
 `rule-coverage-static-draft.json`, structurally validated with the existing
 validator. Target identity must equal the result's absolute repository and
 resolved `merge-base..source-commit`, and review IDs must match. Unrelated rules
 are retained; finding ID collisions fail rather than overwrite. After judge or
 manual revisions, run the normal final coverage validator and Markdown renderer.
-There is no additional coverage schema. Do not duplicate deterministic findings
+V2 evidence references expand into the existing v1 coverage schema. Do not duplicate deterministic findings
 in the reviewer pass. Report output links and performance timing normally.
 
 ## Coverage and attribution
@@ -121,32 +126,66 @@ when a multi-line expression or indirectly changed context prevents attribution.
 
 ## Pinned check limitations
 
-Behavior was inspected in the upstream [14.4.0 source](https://github.com/checkstyle/checkstyle/blob/checkstyle-14.4.0/src/main/java/com/puppycrawl/tools/checkstyle/checks/imports/UnnecessaryFullyQualifiedTypeCheck.java).
-The check handles declarations/return types and `new` type references and tracks
-some naming conflicts. It is not a Java compiler or complete symbol resolver.
-Qualified annotations and nested-type references are omitted; package naming
-conventions influence recognition, and third-party wildcard conflicts cannot be
-resolved without dependencies. See the [official check documentation](https://checkstyle.org/checks/imports/unnecessaryfullyqualifiedtype.html).
-The installed distribution and configuration passed all 76 automated tests on
-2026-11-17, including real Checkstyle behavior and execution from another cwd.
-Mocked adapter tests alone cannot establish the check's behavior; installations
-without a binary must still report real integration tests as skipped.
+The bundled 14.4.0 check and Main bytecode were inspected locally with `javap`;
+real tests verify the actual installed behavior. The core check covers variable
+and method-return declarations, constructor type references and other supported
+type contexts. It handles explicit naming collisions (including java.util.Date
+versus java.sql.Date). It is not a compiler/classpath symbol resolver.
 
-A bundled MatchXpath guard conservatively signals annotations (including Generated),
-class literals, nested-type forms, type parameters, wildcard imports and chained
-qualified expression forms that the core check cannot cover reliably. A signal
-makes FQCN coverage UNVERIFIED for that file and leaves its FQCN diagnostics as
-REQUIRES_VERIFICATION, without speculative findings. This may over-classify safe
-code: targeted inspection during normal review can resolve those contexts.
-Package/import declarations, comments/Javadoc and strings are not executable
-AST type references. Generated directories named `generated`,
-`generated-sources` or `generated-test-sources` are excluded from FQCN. Other
-generated locations must be identified during normal diff classification and
-passed as repeatable `--generated-path relative/file/or/directory` options; these
-are recorded in the file metadata and excluded from FQCN deterministically; do not accept diagnostics from
-known generated source. Unconventional uppercase package segments and compiler-
-level naming conflicts need targeted evidence; a clean syntax check is not proof
-of all Java name resolution or all repository-specific generated-code boundaries.
+The former broad guard matched **every annotation**, generic parameter and many
+ordinary expression chains. On the representative diff it emitted 7,300 guard
+messages across 232 files. The new guard only signals actual package-qualified
+annotation names, package-qualified class literals, qualified nested types,
+qualified types shadowed by a type parameter, and qualified type candidates in
+files with wildcard imports. Simple annotations (`@Test`, `@Mapper`), short
+nested annotations (`@EqualsAndHashCode.Include`), ordinary type parameters and
+method-call chains are not evidence of a gap. Gap signals only affect changed
+reference lines; they do not invalidate unrelated FQCN findings in the same file.
+
+Qualified annotations/class literals are **targeted verification gaps**, not
+fabricated style findings. Coverage remains UNVERIFIED until those contexts are
+verified. Other independently confirmed diagnostics remain in Findings even
+when rule coverage is incomplete. Wildcard dependency resolution, unconventional
+uppercase package naming, qualified static expressions and unusual compiler-level
+shadowing cannot be proven exhaustively by this syntax-only check. PASS means
+completed inspection of the documented check domain, not full symbol resolution.
+Do not interpret Checkstyle silence as evidence for JAVA-NAMING-001.
+
+Package/import declarations, comments/Javadoc and string literals do not produce
+style findings. Generated directories (`generated`, `generated-sources`,
+`generated-test-sources`) are excluded from FQCN. Pass other known generated
+locations with repeatable `--generated-path` arguments identified during normal
+diff classification. No additional full source scan is required.
+
+## Exit/XML classification
+
+The pinned Main executes `Runtime.exit(Math.min(errorCounter, 255))`; it does
+**not** use modulo 256. Only error-severity diagnostics increment that counter.
+Real tests exercise more than 255 errors. The adapter checks full XML identity,
+submitted file accounting, shape, severity and exit metadata before confirming
+findings. A successful run can have nonzero exit status and style violations.
+
+- CLEAN / VIOLATIONS: complete, consistent XML; warnings do not imply failure.
+- PARTIAL_PARSER_FAILURE: valid batch metadata with file-level parser errors;
+  other successfully analyzed files retain confirmed findings, coverage is U.
+- CONFIGURATION_FAILURE, JVM_PROCESS_FAILURE, CLI_OR_PROCESS_FAILURE:
+  execution did not produce a usable audit. No PASS or confirmed findings.
+- MALFORMED_XML, INVALID_XML_IDENTITY, INCOMPLETE_XML,
+  INCONSISTENT_EXECUTION: integrity is insufficient; known diagnostics remain
+  available as REQUIRES_VERIFICATION and are not actionable findings.
+
+A failed global audit never becomes PASS; a confirmed diagnostic from an
+independently successful file is never erased by a different file's parser error.
+The exact stderr stream is deliberately not retained when it might expose source
+or credentials; safe lines plus byte count/hash identify it without disclosure.
+
+CLI artifacts use compact evidence version 2. In the CLI file table, omitted
+`old` means the same path as `file`; omitted `binary`/`generated` mean false.
+These defaults are lossless and avoid repeating hundreds of old/new path pairs.
+The Python `analyze()` API retains
+its v1 finding/evaluation shape for existing integrations. The permanent report
+builder imports compact deterministic decisions and evidence automatically.
+See `../validators/README.md` for v2 expansion/migration and incremental JSONL.
 
 ## Tests and performance
 
@@ -175,3 +214,67 @@ this additional criterion in the normal change-oriented inspection, using the
 competing import/type identities and changed usage as evidence. No extra full
 scan is required. The adapter continues to supply only JAVA-STYLE-001/002;
 JAVA-NAMING-001 must receive its own evidence-based coverage declaration.
+
+## Performance verification (2026-11-18)
+
+Root latency was predominantly outside tools, not Java execution. The changes
+remove the per-review generated Python report program, late coverage assembly,
+duplicate evidence rendering and redundant style inspection. Actual host/model
+latency and return to the 3–4 minute target require a new end-to-end review;
+no full LLM review was run as a benchmark.
+
+A read-only replay used the same local qr-uzb-service comparison (279 Java files).
+Before the changes, measured pipeline time was 1.919 s and Java analysis 1.396 s;
+raw XML was 1,756,910 bytes with 7,314 diagnostics (7,300 broad guard signals).
+The Java exit was 255, but the adapter expected modulo 256 and discarded findings.
+The optimized replay retains all 14 confirmed P3 findings, with 24 raw diagnostics
+(10 precise unsupported references in two test files). Qualified annotation/class
+literal contexts remain UNVERIFIED; they were not hidden or silently passed.
+
+Like-for-like replay of the entire previous coverage document, retaining all
+statuses, source evidence, findings and limitations, reduced JSON from 155,910
+to 81,991 bytes and coverage Markdown from 79,725 to 7,108 bytes. Compact JSON
+uses stable sorted keys and no indentation; shared evidence is interned once.
+The benchmark-only final report is about 14 KB, but its semantic evaluations
+are explicitly UNVERIFIED, so its size is not a like-for-like full-review claim.
+
+Reproduce Python-stage measurements without Maven, network or an LLM review:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 tests/benchmark_review_pipeline.py /absolute/target --source HEAD --target staging --previous-coverage /external/old-rule-coverage.json
+```
+
+The optional prior document is only serialized/validated with its original
+manifest for size comparison; no old semantic evidence is reused as a current
+review. The benchmark initializes a fresh external state, runs one batch plus
+the version probe, exercises the permanent builder, verifies source/Git integrity
+and writes measured timings/counts, artifact sizes and NOT_MEASURED model time.
+Individual stage durations are inclusive and must not be added together.
+
+Latest measured sample (inclusive spans; do not sum nested rows):
+
+| Stage | Before | After | Invocations after |
+|---|---:|---:|---:|
+| Analysis function, including Git/export/JAR/Java | 1.919188 s | 1.822881 s | 1 |
+| Checkstyle analysis JVM | 1.396185 s | 1.349150 s | 1 batch / 279 files |
+| JAR validation, including version probe | NOT_MEASURED | 0.294139 s | 1 |
+| Git diff preparation | NOT_MEASURED | 0.075684 s | 1 |
+| XML parsing | NOT_MEASURED | 0.000312 s | 1 |
+| Diagnostic normalization | NOT_MEASURED | 0.000120 s | 1 |
+| Diff attribution | NOT_MEASURED | 0.000058 s | 1 |
+| Coverage validation | NOT_MEASURED | 0.005760 s | 1 |
+| Evidence processing | NOT_MEASURED | 0.001356 s | 1 |
+| Markdown report rendering/writes | NOT_MEASURED | 0.000496 s | 1 |
+| Report builder CLI, including startup/guards | NOT_MEASURED | 0.564430 s | 1 |
+
+Static-analysis JSON decreased from 217,905 to 80,149 bytes. Analysis CLI wall
+was 2.497762 s including integrity checks, audit and startup; that is distinct
+from analysis-function/JVM durations. Values are individual local samples, not a
+controlled multi-run speedup claim. Other stages and invocation counts are in the
+performance artifact. It is a snapshot as of report publication; later final-hook
+events remain in `review-performance.jsonl`.
+
+The optional skill-creator `quick_validate.py` could not execute in this setup
+because PyYAML is not installed; no dependency was downloaded. The workflow's
+frontmatter is unchanged. Python unit/integration tests validate the executable
+contracts independently of that optional skill metadata checker.

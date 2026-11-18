@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load_json(path):
+def parse_json(text):
     def pairs(items):
         result = {}
         for key, value in items:
@@ -16,8 +16,12 @@ def load_json(path):
         return result
     def invalid_constant(value):
         raise ValueError(f"Invalid JSON constant: {value}")
-    return json.loads(Path(path).read_text(encoding="utf-8"),
+    return json.loads(text,
                       object_pairs_hook=pairs, parse_constant=invalid_constant)
+
+
+def load_json(path):
+    return parse_json(Path(path).read_text(encoding="utf-8"))
 
 
 def external_state():
@@ -40,6 +44,8 @@ def write_artifact(name, data):
     destination = state / name
     # Exclusive creation: do not overwrite earlier reports or follow file symlinks.
     with destination.open("x", encoding="utf-8") as stream:
-        json.dump(data, stream, indent=2, sort_keys=True, allow_nan=False)
+        json.dump(data, stream, indent=None if isinstance(data, dict) and data.get('version') == 2 else 2,
+                  separators=(',', ':') if isinstance(data, dict) and data.get('version') == 2 else None,
+                  sort_keys=True, allow_nan=False)
         stream.write("\n")
     return destination

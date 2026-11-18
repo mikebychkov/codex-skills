@@ -5,7 +5,11 @@ assessment, security policy enforcement, or the existing integrity lifecycle.
 Python 3.9+ standard library and Git are sufficient. No services or packages are
 downloaded. The registry and validator default to printing JSON on stdout.
 
-## Commands and artifact placement
+For new reviews, use the **Optimized workflow** below: incremental JSONL and
+`report_builder.py`. The following v1 commands remain for compatibility and
+standalone validation, not per-review generated report scripts.
+
+## Commands and artifact placement (v1 compatibility)
 
 From the review-system directory, with `TARGET_REPO` set to the absolute target
 worktree root, choose a new unique absolute external `REVIEW_STATE_DIR`. Keep the
@@ -175,8 +179,8 @@ Tests use temporary synthetic Git repositories, never existing review targets,
 production systems, Docker or network. They exercise the registry, schema,
 validator, CLI/audit/rendering flow, external path guards, existing hook lifecycle,
 unavailable Maven settings and mutation detection. Existing audit JSON files are
-historical results, not executable test suites. Existing hook and Maven runner
-code is unchanged.
+historical results, not executable test suites. Hook snapshot semantics and Maven runner validation behavior remain unchanged;
+hooks now emit optional measured timing spans.
 
 ## Deterministic Java evidence
 
@@ -190,3 +194,81 @@ pass. Incomplete execution is UNVERIFIED, never an inferred PASS. See
 coverage gaps, audit events and explicit real-test skips when the JAR is absent.
 The audit event types `static_analysis_started` and `static_analysis_result`
 have source `static_analyzer`; they do not attest model reads or judge execution.
+
+## Optimized workflow: permanent builder and compact evidence (v2)
+
+Use one `rule_registry.py --review-id ID --write-artifacts --supply` invocation
+at initialization. Run static analysis once, then collect semantic decisions as
+JSONL in external state while reading the diff normally. Never generate an
+executable Python report assembly script. The builder invokes the existing
+coverage validator, renderer and audit infrastructure; it does not run an LLM.
+
+Each JSONL line contains exactly `kind` and `data`. Supported kinds:
+
+- `review`: `{review_id, target: {repository, change}, ruleset_sha256}`. Exactly
+  one identity; use the analyzer's resolved `target` and registered manifest hash.
+- `evidence`: `{evidence_id, type, locations, details}`. `locations` uses existing
+  relative file/range objects; `details` is a list of safe supporting strings.
+  Reuse one ID for the same source inspection across findings and rules.
+- `evaluation`: `{rule_id, status, reason, evidence_ids, finding_ids, limitations,
+  needed}`. Same status semantics as v1. Later explicit entries revise the same
+  rule; no automatic default statuses. Do not provide STYLE-001/002 evaluations
+  when passing the deterministic result artifact.
+- `finding`: `{id, priority, title, evidence_ids, body, recommendation, validation}`.
+  Multiple findings per rule and findings without any registered rule are allowed.
+- `validation` / `limitation`: a nonempty safe string, based on actual evidence.
+  Include exact validation commands and exit status here when the host has them.
+
+Example individual lines (replace fixture identity with actual resolved scope):
+
+```json
+{"kind":"evidence","data":{"evidence_id":"E001","type":"SOURCE_INSPECTION","locations":[{"file":"src/main/java/example/Service.java","start_line":42,"end_line":58}],"details":["Compared write transaction with its callers; no remote call inside the boundary."]}}
+{"kind":"evaluation","data":{"rule_id":"SPRING-TX-001","status":"PASS","reason":"Remote execution is outside the write boundary.","evidence_ids":["E001"],"finding_ids":[],"limitations":[],"needed":[]}}
+```
+
+```sh
+# Progress only; missing evaluations are expected and listed, never marked PASS.
+python3 validators/report_builder.py --input "$REVIEW_STATE_DIR/review-decisions.jsonl" --partial
+# Finalization after all semantic decisions have been recorded:
+python3 validators/report_builder.py --input "$REVIEW_STATE_DIR/review-decisions.jsonl" --static-results "$REVIEW_STATE_DIR/static-analysis-results.json"
+python3 hooks/verify-working-tree/hook.py
+```
+
+Finalization rejects missing rule IDs, missing evidence, ID/scope mismatch, stale
+registered rules and duplicate deterministic decisions. It verifies target/Git
+integrity, writes exclusive artifacts (`rule-coverage.json`, validation, compact
+coverage Markdown, finding details, `review.md`, performance), and returns the
+existing exit codes 0/3/2. Use a fresh external state for another finalization.
+No source files or Git state are cached or modified.
+
+### v1 compatibility and migration
+
+`validate_coverage.py` accepts v1 unchanged and compact **version 2** directly.
+V2 adds top-level `evidence_bank`; findings replace locations/evidence with
+`evidence_ids`, evaluations replace inspected/evidence with `evidence_ids`.
+All other fields and statuses retain v1 semantics. `validators.evidence.expand`
+strictly resolves IDs in memory and validates through the unchanged v1 JSON
+Schema and rule/reference checks. The expanded document is never persisted.
+`compact(v1_report)` provides a deterministic migration; `expand(v2_report)`
+is the explicit compatibility boundary for existing v1-only integrations.
+Unknown fields, duplicate IDs, unsafe paths, missing references and invalid
+ranges fail validation. JSON Schema consumers must expand v2 first; the v1
+schema intentionally continues to reject unexpanded v2 documents.
+
+Full evidence is stored once in the coverage evidence bank. Audit declarations
+refer to evidence IDs and the finalized coverage artifact. `rule-coverage.md`
+lists every rule using short reasons and IDs; `review.md` includes only FAIL and
+UNVERIFIED coverage rows. No finding is required to have a registered rule.
+
+### Timings
+
+`review-performance.jsonl` is an append-only stream of UTC start/end timestamps,
+`perf_counter_ns()` durations, unique span IDs, parent IDs and relevant counts.
+The builder writes the aggregate `review-performance.json`. Inclusive stage
+values must not be summed. `measured_wall_ns` merges measured-duration intervals placed using wall-clock
+anchors, including overlaps between separate Python processes. Counter epochs
+are not compared across processes (important for macOS/Python 3.9). Python timers
+exclude host/model thinking and queue delays: these remain `NOT_MEASURED`.
+Trace destinations use the existing external-state guards and O_NOFOLLOW.
+An unsafe/uninitialized state cannot receive traces; hook failures retain their
+original status. No per-file JVMs, network tracing or LLM telemetry estimates.
