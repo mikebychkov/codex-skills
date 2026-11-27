@@ -198,7 +198,7 @@ class CoverageTests(unittest.TestCase):
             'GENERIC-001', 'GENERIC-002',
             'JAVA-STYLE-001', 'JAVA-STYLE-002', 'SPRING-SEC-001',
             'JAVA-NAMING-001',
-            'JAVA-ARCH-001', 'JAVA-ARCH-002', 'JAVA-ARCH-003',
+            'JAVA-ARCH-001', 'JAVA-ARCH-002', 'JAVA-ARCH-003', 'JAVA-ARCH-004',
             'SQL-STYLE-001', 'SQL-PERF-001', 'JAVA-TIME-001', 'SQL-STYLE-002',
             'JPA-STYLE-001', 'JPA-ENTITY-001', 'JPA-ARCH-001',
             'JAVA-DOMAIN-001', 'SPRING-CONFIG-001', 'SCHED-001',

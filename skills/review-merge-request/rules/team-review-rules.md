@@ -60,13 +60,13 @@ These rules are derived from 14 earlier and 5 additional annotated GitLab MR scr
 - **Default priority:** P3; P2 if a real duplicate/missed boundary record is demonstrated.
 - **Fix:** Make API and SQL consistently implement `[from, to)` where appropriate.
 
-## SQL-PERF-001 — Review correlated latest-state subqueries for large result sets
+## SQL-PERF-001 — Prefer joins over WHERE subqueries and review correlated lookups
 
-- **Applies to:** Search/page queries using correlated per-row status lookups, especially `ORDER BY created_at DESC LIMIT 1` against history tables.
-- **Check:** Review scale, selectivity, indexes, plan, and whether `JOIN LATERAL`, `DISTINCT ON`, window functions, or materialized/current state are more efficient.
-- **Exceptions:** A correlated subquery is **not inherently N+1 at the application level**, and PostgreSQL can execute it efficiently with suitable indexes. Do not flag without a plausible expensive execution path; preserve latest-status tie-breaking/filter semantics in rewrites.
+- **Applies to:** New/changed SQL queries with subqueries in `WHERE`, including `IN`, `EXISTS` and scalar subqueries, and search/page queries using correlated per-row status lookups, especially `ORDER BY created_at DESC LIMIT 1` against history tables.
+- **Check:** Avoid nested queries in `WHERE`; prefer expressing filtering conditions through `JOIN` or `LATERAL JOIN` when an equivalent, clear rewrite preserves the query's meaning. For correlated latest-state lookups, review scale, selectivity, indexes, plan, and whether `JOIN LATERAL`, `DISTINCT ON`, window functions, or materialized/current state are more efficient. Cite the concrete subquery and explain the proposed join-based filtering rather than prescribing joins without considering the query.
+- **Exceptions:** Do not mechanically replace `EXISTS`, `NOT EXISTS`, `IN` or `NOT IN` with joins: preserve row cardinality, duplicate handling, NULL/three-valued logic, outer-join filtering, pagination and latest-status ordering/tie-breaking. Retain a subquery when a join would change semantics or reduce clarity, or an available plan supports keeping it. A correlated subquery is **not inherently N+1 at the application level**, and PostgreSQL can execute it efficiently with suitable indexes. A join preference alone supports a P3 recommendation, not a claim of a performance defect; do not assert that a join is faster without supporting evidence. Exclude untouched queries.
 - **Default priority:** P3; P2 only with concrete high-cardinality/plan evidence.
-- **Fix:** Use an appropriate plan/index or query rewrite supported by measurements where available; never require access to production DB.
+- **Fix:** Move filtering into an equivalent `JOIN`/`LATERAL JOIN` where appropriate, preserving the result set and boundary semantics. Use an appropriate plan/index or alternative rewrite supported by measurements where available; never require access to production DB.
 
 ## JAVA-TIME-001 — Choose Instant vs LocalDateTime according to domain semantics
 
@@ -139,6 +139,15 @@ These rules are derived from 14 earlier and 5 additional annotated GitLab MR scr
 - **Exceptions:** A type private to a service's implementation can reasonably reside in its package; `record` does not imply DTO. This is a packaging convention, not a defect by itself.
 - **Default priority:** P3.
 - **Fix:** Relocate only when ownership/layering become clearer.
+
+## JAVA-ARCH-004 — Keep nested classes within their enclosing class
+
+- **Applies to:** New/changed uses of application-owned nested classes, including static nested classes, non-static inner classes and nested records.
+- **Check:** A nested class must be used only within its enclosing class's implementation. Report references from other classes, including classes in the same package, through imports, qualified names such as `Parent.NestedClass`, inferred local types, constructor calls, method signatures, fields, inheritance or annotations. An import alone is not sufficient evidence: identify the actual external usage and the nested declaration. Public visibility and `static` do not exempt the usage. Configuration property classes are subject to the same ownership rule; JAVA-ARCH-002's allowance for nested property DTOs does not authorize their use from unrelated classes.
+- **Exceptions:** Do not flag untouched legacy usages, third-party nested types or generated types such as Lombok-generated builders. Uses inside the enclosing class's own implementation, including its nested implementation types, are permitted. If ownership or the nested declaration cannot be established, use UNVERIFIED rather than guessing. This is a team architecture convention, not a claim that external use of a public nested class is invalid Java. Avoid duplicate findings for the same ownership issue under JAVA-ARCH-002/003.
+- **Default priority:** P3.
+- **Rationale:** A nested declaration expresses ownership by its enclosing class; external consumers turn an implementation detail into a shared contract and couple unrelated classes to that owner.
+- **Fix:** If other classes need the type, extract it into a separate top-level class/record in the appropriate package and update callers while preserving serialization, configuration binding and public contracts. If the type is implementation-only, keep usage inside its enclosing class and narrow visibility where possible.
 
 ## JAVA-ERROR-001 — Establish the correct error boundary around message publishing
 
