@@ -149,8 +149,9 @@ references and safe details; an arbitrary string cannot authenticate execution.
 The local JSONL log is not tamper-proof. A state identity prevents accidentally
 mixing reviews. Symlinked audit destinations are rejected.
 
-There is currently **no tool-call interception and no judge runner**. Neither the
-registry nor validator invents read-confirmed or judge events. The existing
+The Python harness has no tool-call interceptor or judge runner. The
+`review-merge-request` skill launches its judge through host delegation.
+Neither the registry nor validator emits read-confirmed or judge events. The existing
 `environment/example-validation-run.py` only illustrates Maven/integrity, not
 reviewer or judge execution. Integrators must call these coverage commands as
 part of their review workflow; the skill now requires them, but this does not

@@ -53,11 +53,35 @@ The caller or harness is responsible for identifying the requested target.
 6. Run validation only when permitted by harness policy and the Maven environment
    contract.
 7. Separate source defects from environment limitations.
-8. Send candidate findings to the judge when the configured workflow includes a
-   judge.
-9. Complete the mandatory Rule Coverage Audit below; validate the final report
-   after any judge revisions.
+8. Prepare the mandatory Rule Coverage Audit and run the separate judge agent
+   using the instructions below.
+9. Reconcile the judge's assessment and validate the final report.
 10. Produce output using `assets/output-format.md`.
+
+## Mandatory judge execution
+
+For every invocation of this skill, spawn one separate judge sub-agent after
+the first-pass review and before finalizing the report, including when there
+are no candidate findings. Use `collaboration.spawn_agent` with
+`task_name: "judge"` and the default inherited context. Give it this task,
+replacing the placeholders with the actual review inputs:
+
+> Act as the independent judge. Read agents/judge/README.md. Assess candidate
+> findings and every rule declaration for review <review-id>, repository
+> <target-repository>, and committed or working-tree scope <scope>. Use the
+> reviewer decisions at <decisions-path> and any supplied deterministic
+> results and validation evidence. Review only the requested scope. Keep the
+> repository and review artifacts read-only. Return your disposition and
+> reasoning for each finding and each rule declaration, with evidence for any
+> requested correction.
+
+Wait for the judge's final assessment before report finalization. Preserve it
+separately from the original reviewer declarations. When the host exposes an
+execution reference, record the assessment using the `judge_result` audit
+contract in `validators/README.md`. Reconcile findings, rule evaluations and
+evidence references, then validate the reconciled report. If delegation is
+unavailable or the judge cannot complete, disclose the specific limitation and
+publish the available review evidence.
 
 ## Finding threshold
 
@@ -220,11 +244,11 @@ not that the code is defect-free or every violation was detected.
 Use registry supply and validator artifact commands to log registered rules,
 files supplied to the process, reviewer declarations and validator outcomes.
 Confirmed reads require actual tool/harness event references; do not infer them
-from supply, registry or declarations. This repository has no tool-call
-interceptor and no integrated judge runner. When unavailable, state that actual
-reviewer reads and judge execution were not observed. Updating judge instructions
-does not execute the judge. Only an executing harness may log observed reads or
-judge results, with actual execution references; never fabricate these events.
+from supply, registry or declarations. The Python harness has no tool-call
+interceptor or built-in judge runner. The skill launches the judge through
+host delegation. Report whether the judge completed and whether observed-read
+evidence was available. Only log a judge result when the executing host can
+provide an actual execution reference and the judge's assessment.
 
 The main final report includes coverage totals and every FAIL/UNVERIFIED rule.
 Link the complete coverage artifact (all IDs/statuses); keep full PASS and

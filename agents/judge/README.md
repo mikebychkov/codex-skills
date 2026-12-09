@@ -37,7 +37,7 @@ automatically promote UNVERIFIED to PASS. Record per-rule conclusions and reason
 separately from the reviewer's original declarations; request corrections and
 revalidation where necessary. Do not silently overwrite reviewer evidence.
 
-No judge runner is currently integrated in this repository's example harness.
-These instructions do not cause execution. Only record a judge_result audit
-event after an actual run, with its execution reference and assessed rule IDs.
-A validator result is never a judge assessment.
+The review-merge-request skill launches this role through host delegation.
+The Python example harness does not launch agents. Record a `judge_result`
+audit event only after an actual run, with its execution reference and
+assessed rule IDs.

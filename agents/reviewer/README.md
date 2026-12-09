@@ -13,8 +13,8 @@ It must:
 - avoid speculative high-severity findings;
 - never apply fixes.
 
-When a judge is enabled, candidate findings are submitted to the judge before
-the final review is emitted.
+Launch the separate judge on every invocation of the review-merge-request
+skill before emitting the final review.
 
 
 ## Rule coverage responsibility
@@ -28,6 +28,6 @@ checks for UNVERIFIED. Never derive PASS from silence or invent violations.
 
 Assign stable finding IDs; preserve scope, severity and anti-false-positive
 rules. Produce and validate external JSON artifacts and the full readable table.
-Reviewer declarations are not observed tool reads or judge conclusions. Submit
-both findings and coverage evidence to a judge only when the workflow actually
-runs one, then reconcile references and revalidate after any changes.
+Submit both findings and coverage evidence to the judge. Reconcile references
+and revalidate after any changes. Preserve reviewer declarations and judge
+conclusions alongside their respective provenance.

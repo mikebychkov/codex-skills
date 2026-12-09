@@ -82,7 +82,23 @@ class BuilderTests(unittest.TestCase):
         r, details, validations = assemble(self.events, self.manifest)
         v = validate_report(r, self.manifest)
         self.assertEqual(v['classification'], 'VALID_COMPLETE')
-        text = final_markdown(r, v, details, validations, 'Fixture only')
+        with tempfile.TemporaryDirectory(prefix='review links ') as td:
+            root = Path(td)
+            repo = root / 'repository'
+            source = repo / 'src' / 'Api.java'
+            source.parent.mkdir(parents=True)
+            source.write_text('class Api {}\n', encoding='utf-8')
+            artifacts = root / 'reports'
+            r['target']['repository'] = str(repo)
+            text = final_markdown(r, v, details, validations, 'Fixture only',
+                                  artifact_dir=artifacts)
+            self.assertIn(f'[src/Api.java:10–15](<{source}:10>)', text)
+            self.assertIn(f'[rule-coverage.json](<{artifacts / "rule-coverage.json"}>)', text)
+            source.unlink()
+            text = final_markdown(r, v, details, validations, 'Fixture only',
+                                  artifact_dir=artifacts)
+            self.assertIn('`src/Api.java:10–15`', text)
+            self.assertNotIn(f'(<{source}:10>)', text)
         self.assertIn('UNMAPPED', text)
         self.assertIn('F1', text)
         self.assertNotIn('| JAVA-STYLE-001 | PASS', text)

@@ -97,8 +97,20 @@ def assemble(events, manifest, static=None, *, partial=False):
     return report, details, validations
 
 
-def final_markdown(report, result, details, validations, integrity):
+def local_link(label, path, line=None):
+    destination = str(path) + (f':{line}' if line is not None else '')
+    destination = destination.replace('\\', '\\\\').replace('<', '\\<').replace('>', '\\>')
+    label = label.replace('\\', '\\\\').replace('[', '\\[').replace(']', '\\]')
+    return f'[{label}](<{destination}>)'
+
+
+def final_markdown(report, result, details, validations, integrity, *, artifact_dir):
     bank = {e['evidence_id']: e for e in report['evidence_bank']}
+    repository = Path(report['target']['repository'])
+    coverage_links = ', '.join(local_link(name, artifact_dir / name) for name in (
+        'rule-coverage.json', 'rule-coverage.md', 'ruleset.json',
+        'rule-coverage-validation.json', 'rule-coverage-audit.jsonl',
+    ))
     lines = ['# Review verdict', '', 'Changes require correction.' if report['findings'] else
              'No actionable defects were found in the reviewed changes.',
              '', f"Scope: `{report['target']['change']}`", '', '# Findings', '']
@@ -106,17 +118,23 @@ def final_markdown(report, result, details, validations, integrity):
         body = details[f['id']]
         lines += [f"## {f['id']} [{f['priority']}] {f['title']}", '', body['body'], '']
         locations = [loc for eid in f['evidence_ids'] for loc in bank[eid]['locations']]
-        lines += ['; '.join(f"{l['file']}:{l.get('start_line', '?')}-{l.get('end_line', '?')}" for l in locations),
+        for location in locations:
+            start = location.get('start_line')
+            end = location.get('end_line')
+            label = location['file']
+            if start is not None:
+                label += f':{start}' if start == end else f':{start}–{end}'
+            source = repository / location['file']
+            reference = local_link(label, source, start) if source.is_file() else f'`{label}`'
+            lines.append(f'- {reference}')
+        lines += [
                   '', 'Recommendation: ' + body['recommendation'],
                   'Validation: ' + body['validation'], 'Evidence: ' + ', '.join(f['evidence_ids']), '']
     lines += ['# Pre-existing observations', '', 'Only requested-change findings are included.', '',
               '# Commands executed', '', 'See the host tool-call log and supplied validation records; no commands are inferred.', '',
               '# Validation results', '', *validations, '', '# Validation limitations', '', *report['limitations'], '',
               '# Rule Coverage Report', '', render(report, result, actionable_only=True),
-              'Full PASS/NOT_APPLICABLE evidence: [rule-coverage.json](rule-coverage.json).',
-              'All statuses: [rule-coverage.md](rule-coverage.md).',
-              'Registry: [ruleset.json](ruleset.json). Validation: [rule-coverage-validation.json](rule-coverage-validation.json).',
-              'Audit: [rule-coverage-audit.jsonl](rule-coverage-audit.jsonl).',
+              coverage_links,
               'Read receipts/judge execution require actual harness events; the builder does not create them.', '',
               '# Working-tree status', '', integrity, '',
               'No project files were intentionally modified during this review.']
@@ -161,7 +179,8 @@ def main():
                 append_event(report['review_id'], 'validator_result', 'validator', rule_ids(manifest), result)
             with span('markdown_reports'):
                 for name, content in [('rule-coverage.md', render(report, result)),
-                                      ('review.md', final_markdown(report, result, details, validations, integrity))]:
+                                      ('review.md', final_markdown(report, result, details, validations, integrity,
+                                                                   artifact_dir=state))]:
                     with (state / name).open('x', encoding='utf-8') as stream:
                         stream.write(content)
         publish()
